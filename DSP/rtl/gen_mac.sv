@@ -4,14 +4,14 @@
 // Purpose: Generic multiply accumulate module.
 //          Can choose between using lookup tables or
 //          DSP48 macro (recommended)
-//          C = A * B + D
+//          P = A * B + D
 ////////////////////////////////////////////////
 module gen_mac #(
     parameter NUM_TAPS = 1,
     parameter A_DATA_WIDTH = 25,
     parameter B_DATA_WIDTH = 18,
     parameter D_DATA_WIDTH = 18,
-    parameter C_DATA_WIDTH = A_DATA_WIDTH+B_DATA_WIDTH,     // If > 43, will not use a single DSP slice and LUT won't synth at 100MHz 
+    parameter P_DATA_WIDTH = A_DATA_WIDTH+B_DATA_WIDTH,     // If > 43, will not use a single DSP slice and LUT won't synth at 100MHz 
     parameter USE_DSP = "yes",
     parameter DSP_LATENCY = 1,                              // set pipeline latency of DSP48, only available if USE_DSP = "yes"
     parameter ADDSUB = 1                                    // parameter to select add or sub function for accumulator. 1 = +, 0 = -
@@ -22,7 +22,7 @@ module gen_mac #(
     input logic [B_DATA_WIDTH-1:0] b_data,
     input logic [D_DATA_WIDTH-1:0] d_data,
     input logic carryin,
-    output logic [C_DATA_WIDTH-1:0] c_data
+    output logic [P_DATA_WIDTH-1:0] p_data
 );
 
     generate
@@ -37,12 +37,12 @@ module gen_mac #(
                     a_data_reg <= 'b0;
                     b_data_reg <= 'b0;
                     d_data_reg <= 'b0;
-                    c_data <= 'b0;
+                    p_data <= 'b0;
                 end else begin
                     a_data_reg <= a_data;
                     b_data_reg <= b_data;
                     d_data_reg <= d_data;
-                    c_data <= ADDSUB ? (a_data_reg * b_data_reg + d_data_reg) :
+                    p_data <= ADDSUB ? (a_data_reg * b_data_reg + d_data_reg) :
                                     (a_data_reg * b_data_reg - d_data_reg);
                 end
             end
@@ -53,9 +53,9 @@ module gen_mac #(
                 .LATENCY(DSP_LATENCY),      // Desired clock cycle latency, 1-4
                 .WIDTH_A(A_DATA_WIDTH),     // Multiplier A-input bus width, 1-25
                 .WIDTH_B(B_DATA_WIDTH),     // Multiplier B-input bus width, 1-18
-                .WIDTH_P(C_DATA_WIDTH)      // Accumulator output bus width, 1-48
+                .WIDTH_P(P_DATA_WIDTH)      // Accumulator output bus width, 1-48
             ) MACC_MACRO_inst (
-                .P(c_data),                 // MACC output bus, width determined by WIDTH_P parameter
+                .P(p_data),                 // MACC output bus, width determined by WIDTH_P parameter
                 .A(a_data),                 // MACC input A bus, width determined by WIDTH_A parameter
                 .ADDSUB(ADDSUB),            // 1-bit add/sub input, high selects add, low selects subtract
                 .B(b_data),                 // MACC input B bus, width determined by WIDTH_B parameter

@@ -17,7 +17,7 @@ set_property IOSTANDARD LVCMOS33 [get_ports -filter {NAME != "clk" && NAME != "r
 
 ## Set package pins for QSPI
 set_property PACKAGE_PIN H14 [get_ports esp32_spi_clk]
-set_property PACKAGE_PIN D2 [get_ports esp32_d]
+set_property PACKAGE_PIN P2 [get_ports esp32_d]
 set_property PACKAGE_PIN L14 [get_ports esp32_q]
 set_property PACKAGE_PIN J13 [get_ports esp32_wp]
 set_property PACKAGE_PIN D13 [get_ports esp32_hd]

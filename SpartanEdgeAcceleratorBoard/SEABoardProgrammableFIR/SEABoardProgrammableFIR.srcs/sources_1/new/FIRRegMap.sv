@@ -12,7 +12,7 @@ module FIRRegMap #(
     
     // Hardware side
     output logic [3:0]              control,
-    output logic signed [0:NUM_COEFFS-1][COEFF_WIDTH-1:0] coeffs_to_taps
+    output logic [COEFF_WIDTH-1:0] coeffs_to_taps [NUM_COEFFS]
 );
     localparam CONTROL_REG = 8'h00;
     localparam ADDR_WIDTH = 4 + $clog2(NUM_COEFFS);
@@ -50,10 +50,10 @@ module FIRRegMap #(
     // Coefficient registers
     always_ff @(posedge clk) begin : coeff_reg
         if (!rst_n) begin
-            coeffs_to_taps <= 'b0;
+            for(int i = 0; i < NUM_COEFFS; i++) coeffs_to_taps[i] <= 'b0;
         end else begin
             if (soft_reset) begin
-                coeffs_to_taps <= 'b0;
+                for(int i = 0; i < NUM_COEFFS; i++) coeffs_to_taps[i] <= 'b0;
             end else if (write_coeffs) begin
                 coeffs_to_taps[addr-5'h10] <= wr_data;
             end

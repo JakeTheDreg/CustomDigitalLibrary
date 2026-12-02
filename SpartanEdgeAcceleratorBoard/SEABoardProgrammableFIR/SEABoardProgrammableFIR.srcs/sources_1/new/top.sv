@@ -5,7 +5,7 @@ module top (
 
     // QSPI inputs
     input logic esp32_spi_clk,                  // from MCU. Pin name FPGA_QSPI_CLK. Pin ID H14
-    input logic esp32_d,                        // mosi. Pin name FPGA_QSPI_D. Pin ID D2
+    input logic esp32_d,                        // mosi. Pin name FPGA_QSPI_D. Pin ID P2
     input logic esp32_q,                        // miso. Pin name FPGA_QSPI_Q. Pin ID L14
     input logic esp32_wp,                       // qio. Pin name FPGA_QSPI_WP. Pin ID J13
     input logic esp32_hd,                       // qio. Pin name FPGA_QSPI_HD. Pin ID D13
@@ -22,6 +22,8 @@ module top (
     output logic dac_sync_n                     // Pin Name DAC_SYNC. Pin ID N1
 );
     localparam ADC_DATA_WIDTH = 8;
+    localparam COEFF_WIDTH = 16;
+    localparam NUM_TAPS = 20;
 
     // clk and reset signals
     logic sys_clk;  // 50MHz main clock from pll
@@ -30,14 +32,15 @@ module top (
     logic clk_domain_rst_n;
     logic ext_rst_n_sync;
     logic lock_rst_n_sync;
+    logic sys_rst_n;
     
     // control signals
     logic [3:0] slave_cmd_reg;
     logic [8:0] slave_addr_reg;
-    logic [15:0] slave_data_reg;
+    logic [COEFF_WIDTH-1:0] slave_data_reg;
     logic slave_data_ready_reg;
     logic enable_filter, soft_reset;
-    logic [19:0] [15:0] coeffs_to_taps;
+    logic [COEFF_WIDTH-1:0] coeffs_to_taps [NUM_TAPS];
 
     // adc signals
     logic [ADC_DATA_WIDTH-1:0] adc_2_filter_data;
@@ -83,9 +86,9 @@ module top (
         .rst_o (lock_rst_n_sync)
     );
     
-    logic sys_rst_n = ext_rst_n_sync & lock_rst_n_sync;
+    sys_rst_n = ext_rst_n_sync & lock_rst_n_sync;
 
-    generic_pipe #(
+    gen_pipe #(
         .DATA_WIDTH(1),
         .PIPE_DEPTH(2)
     ) u_enable_sync (
@@ -113,7 +116,9 @@ module top (
         .data_out_ready(slave_data_ready_reg)
     );
 
-    FIRRegMap u_regmap(
+    FIRRegMap #(
+        .NUM_COEFFS(NUM_TAPS)
+        ) u_regmap (
         .clk(sys_clk),
         .rst_n(sys_rst_n),
         .addr(slave_addr_reg),
@@ -126,7 +131,7 @@ module top (
     /////////////////////////////////////////
     // Datapath
     /////////////////////////////////////////
-    ADC1173_Controller_simple u_adc_controller(
+    ADC1173_controller u_adc_controller(
         .clk(sys_clk),                
         .rst_n(sys_rst_n),          
         .enable(sys_enable),
@@ -139,9 +144,25 @@ module top (
     );
 
     // Filter
-    // placeholder
+    programmable_fir #(
+        .NUM_TAPS(NUM_TAPS),
+        .COEFF_WIDTH(COEFF_WIDTH),
+        .DATA_WIDTH(ADC_DATA_WIDTH),
+        .USE_DSP("yes")
+    ) u_filter (
+        .clk(sys_clk),
+        .rst_n(sys_rst_n),
+        .enable(sys_enable),
+        .data_in(adc_2_filter_data),
+        .data_in_valid(adc_data_valid),
+        .filter_ready(filter_ready),
+        .coeffs(coeffs_to_taps),
+        .data_out(filter_2_dac_data),
+        .data_out_valid(filter_data_valid),
+        .receiver_ready(dac_ready)
+    );
 
-    DAC7311_Controller u_dac_controller(
+    DAC7311_controller u_dac_controller(
         .clk(sys_clk),
         .rst_n(sys_rst_n),
         .enable(sys_enable),

@@ -18,7 +18,7 @@ module qspi_slave #(
     input logic fpga_clk,   // from FPGA
     input logic rst_n,
     input logic spi_clk,    // from MCU. Pin name FPGA_QSPI_CLK. Pin ID H14
-    input logic d,          // mosi. Pin name FPGA_QSPI_D. Pin ID D2
+    input logic d,          // mosi. Pin name FPGA_QSPI_D. Pin ID P2
     input logic q,          // miso. Pin name FPGA_QSPI_Q. Pin ID L14
     input logic wp,         // qio. Pin name FPGA_QSPI_WP. Pin ID J13
     input logic hd,         // qio. Pin name FPGA_QSPI_HD. Pin ID D13
