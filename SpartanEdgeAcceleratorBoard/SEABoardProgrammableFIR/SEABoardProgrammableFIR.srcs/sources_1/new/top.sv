@@ -1,4 +1,6 @@
-module top (
+module top #(
+    parameter ADC_DATA_WIDTH = 8
+) (
     input logic clk,                            // from board. Pin Name sysclk. 100MHz. Pin ID H4
     input logic rst_n,                          // from board. Pin Name FPGA_RST. Pin ID D14
     input logic enable,                         // from board. Pin Name FPGA_IO10. Pin ID C3
@@ -21,9 +23,14 @@ module top (
     output logic dac_data,                      // Pin Name DAC_DIN. Pin ID L1
     output logic dac_sync_n                     // Pin Name DAC_SYNC. Pin ID N1
 );
-    localparam ADC_DATA_WIDTH = 8;
     localparam COEFF_WIDTH = 16;
-    localparam NUM_TAPS = 20;
+    localparam NUM_TAPS    = 20;
+
+    // QSPI frame geometry. Widths are in bits and must be multiples of 4
+    // (one QSPI clock carries one 4-bit nibble).
+    localparam CMD_WIDTH  = 4;
+    localparam ADDR_WIDTH = 8;
+    localparam logic [CMD_WIDTH-1:0] CMD_WRITE = 4'h1;  // 4'h0 is reserved as "invalid"
 
     // clk and reset signals
     logic sys_clk;  // 50MHz main clock from pll
@@ -32,13 +39,15 @@ module top (
     logic clk_domain_rst_n;
     logic ext_rst_n_sync;
     logic lock_rst_n_sync;
-    logic sys_rst_n;
-    
+    logic datapath_rst_n;       // sys_rst_n + soft reset, for ADC / FIR / DAC
+    logic pipeline_enable;      // sys_enable & enable_filter
+
     // control signals
-    logic [3:0] slave_cmd_reg;
-    logic [8:0] slave_addr_reg;
+    logic [CMD_WIDTH-1:0]   slave_cmd_reg;
+    logic [ADDR_WIDTH-1:0]  slave_addr_reg;
     logic [COEFF_WIDTH-1:0] slave_data_reg;
     logic slave_data_ready_reg;
+    logic reg_wr_en;            // data_ready qualified by command decode
     logic enable_filter, soft_reset;
     logic [COEFF_WIDTH-1:0] coeffs_to_taps [NUM_TAPS];
 
@@ -54,7 +63,7 @@ module top (
     // dac signals
     logic dac_ready;
 
-    
+
     /////////////////////////////////////////
     // CLK gen and Reset sync
     /////////////////////////////////////////
@@ -65,15 +74,15 @@ module top (
         .rst_i (rst_n),
         .rst_o (clk_domain_rst_n)
     );
-    
+
     clk_wiz_0 u_clk_div(
         .clk_out1(sys_clk),
         .resetn(clk_domain_rst_n),
         .locked(clk_locked),
         .clk_in1(clk)
     );
-    
-    // Bring the same external reset into the sys_clk domain 
+
+    // Bring the same external reset into the sys_clk domain
     rst_sync #(.IS_NEGEDGE(1)) u_ext_rst_sync (
         .clk   (sys_clk),
         .rst_i (rst_n),
@@ -85,8 +94,8 @@ module top (
         .rst_i (clk_locked),
         .rst_o (lock_rst_n_sync)
     );
-    
-    sys_rst_n = ext_rst_n_sync & lock_rst_n_sync;
+
+    wire sys_rst_n = ext_rst_n_sync & lock_rst_n_sync;
 
     gen_pipe #(
         .DATA_WIDTH(1),
@@ -101,7 +110,11 @@ module top (
     /////////////////////////////////////////
     // Control Path
     /////////////////////////////////////////
-    qspi_slave u_qspi_slave(
+    qspi_slave #(
+        .NUM_CMD_FRAMES (CMD_WIDTH   / 4),
+        .NUM_ADDR_FRAMES(ADDR_WIDTH  / 4),
+        .NUM_DATA_FRAMES(COEFF_WIDTH / 4)
+    ) u_qspi_slave(
         .fpga_clk(sys_clk),
         .rst_n(sys_rst_n),
         .spi_clk(esp32_spi_clk),
@@ -116,31 +129,42 @@ module top (
         .data_out_ready(slave_data_ready_reg)
     );
 
+    // only a frame carrying the WRITE command may touch a register.
+    assign reg_wr_en = slave_data_ready_reg && (slave_cmd_reg == CMD_WRITE);
+
     FIRRegMap #(
-        .NUM_COEFFS(NUM_TAPS)
+        .NUM_COEFFS(NUM_TAPS),
+        .COEFF_WIDTH(COEFF_WIDTH),
+        .ADDR_WIDTH(ADDR_WIDTH)
         ) u_regmap (
         .clk(sys_clk),
         .rst_n(sys_rst_n),
         .addr(slave_addr_reg),
-        .wr_en(slave_data_ready_reg),
+        .wr_en(reg_wr_en),
         .wr_data(slave_data_reg),
-        .control({enable_filter, soft_reset}),
+        .enable_filter(enable_filter),
+        .soft_reset(soft_reset),
         .coeffs_to_taps(coeffs_to_taps)
     );
+
+    // the whole pipeline runs only when the enable pin AND enable_filter are set
+    // soft_reset resets the ADC controller, FIR and DAC controller
+    assign pipeline_enable = sys_enable & enable_filter;
+    assign datapath_rst_n  = sys_rst_n & ~soft_reset;
 
     /////////////////////////////////////////
     // Datapath
     /////////////////////////////////////////
     ADC1173_controller u_adc_controller(
-        .clk(sys_clk),                
-        .rst_n(sys_rst_n),          
-        .enable(sys_enable),
+        .clk(sys_clk),
+        .rst_n(datapath_rst_n),
+        .enable(pipeline_enable),
         .receiver_ready(filter_ready),
         .adc_data_i(adc_data),
         .adc_data_o(adc_2_filter_data),
         .adc_data_valid(adc_data_valid),
-        .adc_en_n(adc_en_n),      
-        .adc_clk(adc_clk)    
+        .adc_en_n(adc_en_n),
+        .adc_clk(adc_clk)
     );
 
     // Filter
@@ -151,8 +175,8 @@ module top (
         .USE_DSP("yes")
     ) u_filter (
         .clk(sys_clk),
-        .rst_n(sys_rst_n),
-        .enable(sys_enable),
+        .rst_n(datapath_rst_n),
+        .enable(pipeline_enable),
         .data_in(adc_2_filter_data),
         .data_in_valid(adc_data_valid),
         .filter_ready(filter_ready),
@@ -164,8 +188,8 @@ module top (
 
     DAC7311_controller u_dac_controller(
         .clk(sys_clk),
-        .rst_n(sys_rst_n),
-        .enable(sys_enable),
+        .rst_n(datapath_rst_n),
+        .enable(pipeline_enable),
         .data_in_valid(filter_data_valid),
         .data_in(filter_2_dac_data),
         .dac_clk(dac_clk),

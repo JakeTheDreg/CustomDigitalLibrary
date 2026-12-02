@@ -7,6 +7,12 @@
 //          and reconstructing the transaction with edge detectors (FPGA clock runs much
 //          faster than QSPI clock)
 //
+// Frame (SPI mode 0, all four lines, MSB nibble first, nibble = {hd, wp, q, d}):
+//          NUM_CMD_FRAMES + NUM_ADDR_FRAMES + NUM_DATA_FRAMES clocks per CS assertion.
+//          Default: 1 cmd + 2 addr + 4 data = 7 clocks (28 bits).
+//          data_out_ready pulses once, on the final clock of a complete frame.
+//          Clocks beyond the frame length are ignored until CS is released.
+//
 // TODO:    Implement slave return data
 ////////////////////////////////////////////////
 
@@ -23,9 +29,9 @@ module qspi_slave #(
     input logic wp,         // qio. Pin name FPGA_QSPI_WP. Pin ID J13
     input logic hd,         // qio. Pin name FPGA_QSPI_HD. Pin ID D13
     input logic cs_n,       // chip select, active low. Pin name FPGA_QSPI_CS. Pin ID M13
-    output logic [TRANSACTION_CMD_LENGTH-1:0] cmd_out,
-    output logic [TRANSACTION_ADDR_LENGTH-1:0] addr_out,
-    output logic [TRANSACTION_DATA_LENGTH-1:0] data_out,
+    output logic [NUM_CMD_FRAMES*4-1:0]  cmd_out,
+    output logic [NUM_ADDR_FRAMES*4-1:0] addr_out,
+    output logic [NUM_DATA_FRAMES*4-1:0] data_out,
     output logic data_out_ready
 );
 
@@ -33,10 +39,11 @@ module qspi_slave #(
     localparam TRANSACTION_ADDR_LENGTH = NUM_ADDR_FRAMES * 4;
     localparam TRANSACTION_DATA_LENGTH = NUM_DATA_FRAMES * 4;
     localparam TRANSACTION_REG_WIDTH = TRANSACTION_CMD_LENGTH + TRANSACTION_ADDR_LENGTH + TRANSACTION_DATA_LENGTH;
-    localparam FRAME_COUNTER_WIDTH = $clog2(NUM_CMD_FRAMES+NUM_ADDR_FRAMES+NUM_DATA_FRAMES);
+    localparam TOTAL_FRAMES = NUM_CMD_FRAMES + NUM_ADDR_FRAMES + NUM_DATA_FRAMES;
+    localparam FRAME_COUNTER_WIDTH = $clog2(TOTAL_FRAMES + 1);
 
-    reg [2:0] sclk_reg, cs_reg;
-    reg [1:0] hd_reg, wp_reg, q_reg, d_reg;     // data frame from MSB to LSB order
+    (* ASYNC_REG = "TRUE" *) reg [2:0] sclk_reg, cs_reg;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] hd_reg, wp_reg, q_reg, d_reg;     // data frame from MSB to LSB order
     reg [FRAME_COUNTER_WIDTH-1:0] frame_counter;
     reg [TRANSACTION_REG_WIDTH-1:0] transaction;
 
@@ -93,7 +100,7 @@ module qspi_slave #(
             if (!cs_active) begin
                 frame_counter <= 'b0;   // cs is active low. If high, no transaction present
                 transaction <= 'b0;
-            end else if (sclk_rise) begin
+            end else if (sclk_rise && (frame_counter < TOTAL_FRAMES)) begin
                 frame_counter <= frame_counter + 1;
                 transaction <= {transaction[TRANSACTION_REG_WIDTH-5:0], hd_reg[1], wp_reg[1], q_reg[1], d_reg[1]};
             end
@@ -107,7 +114,7 @@ module qspi_slave #(
         if (!rst_n) begin
             data_out_ready <= 'b0;
         end else begin
-            data_out_ready <= cs_active && sclk_rise && (frame_counter == NUM_CMD_FRAMES+NUM_ADDR_FRAMES+NUM_DATA_FRAMES-1);
+            data_out_ready <= cs_active && sclk_rise && (frame_counter == TOTAL_FRAMES-1);
         end
     end
 
