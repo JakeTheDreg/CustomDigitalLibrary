@@ -165,6 +165,7 @@ module gen_dsp #(
 ) (
     input  wire                clk,
     input  wire                rst_n,
+    input  wire                ce,      // clock enable for pipeline registers
 
     // ---- Data ports (runtime) ----
     input  wire signed [29:0]  a,
@@ -207,7 +208,9 @@ module gen_dsp #(
     output wire                underflow
 );
 
-    logic dsp_rst = !rst_n;     // DSP48E1 expects an active high reset. Wrapper uses active low.
+    // DSP48E1 expects an active high reset. Wrapper uses active low. 
+    logic dsp_rst;
+    assign dsp_rst = !rst_n;
 
     DSP48E1 #(
         // ---- Feature Control Attributes: Data Path Selection ----
@@ -220,7 +223,7 @@ module gen_dsp #(
         .USE_SIMD(USE_SIMD_SEL),
 
         // ---- Pattern Detector Attributes (disabled by default) ----
-        .AUTORESET_PATDET("NRESET"),
+        .AUTORESET_PATDET("NO_RESET"),
         .MASK(48'h3fffffffffff),
         .PATTERN(48'h000000000000),
         .SEL_MASK("MASK"),
@@ -282,20 +285,20 @@ module gen_dsp #(
         .CARRYIN(carryin),
         .D(d),
 
-        // Clock enables all set to be on
-        .CEA1(1),
-        .CEA2(1),
-        .CEAD(1),
+        // clock enables
+        .CEA1(ce),
+        .CEA2(ce),
+        .CEAD(ce),
+        .CEB1(ce),
+        .CEB2(ce),
+        .CEC(ce),
+        .CED(ce),
+        .CEM(ce),
+        .CEP(ce),
         .CEALUMODE(1),
-        .CEB1(1),
-        .CEB2(1),
-        .CEC(1),
         .CECARRYIN(1),
         .CECTRL(1),
-        .CED(1),
         .CEINMODE(1),
-        .CEM(1),
-        .CEP(1),
 
         // Resets
         .RSTA(dsp_rst),

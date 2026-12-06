@@ -61,10 +61,13 @@ module programmable_fir #(
     logic signed [DATA_WIDTH-1:0] delay_line [DELAY_DEPTH];
 
     always_ff @(posedge clk) begin
-        if (advance) begin
+        if (!rst_n) begin
+            for (int i = 0; i < DELAY_DEPTH; i++)
+                delay_line[i] <= 'b0;
+        end else if (advance) begin
             delay_line[0] <= filter_input;
             for (int i = 1; i < DELAY_DEPTH; i++)
-                delay_line[i] = delay_line[i-1];
+                delay_line[i] <= delay_line[i-1];
         end
     end
 
@@ -76,13 +79,16 @@ module programmable_fir #(
     genvar j;
     generate
         for (j = 0; j < NUM_TAPS; j++) begin : tap
-            // signed extend A and B to match the input width of DSP48E1
-            logic signed [29:0] a_ext = {{(30-DATA_WIDTH){delay_line[2*j][DATA_WIDTH-1]}}, delay_line[2*j]};
-            logic signed [17:0] b_ext = {{(18-COEFF_WIDTH){coeffs[j][COEFF_WIDTH-1]}}, coeffs[j]};
+            logic signed [29:0] a_ext;
+            logic signed [17:0] b_ext;
 
-            // X = M, y = M always (use multiplier) 
-            // Z = 0 for the first slice. Z = PCIN for every slice after (cascade adds)
-            logic [6:0] tap_opmode = (j == 0) ? 7'b0000101 : 7'b0010101;
+            // X = M, Y = M always (use multiplier)
+            // Z = 0 for the first slice, Z = PCIN for every slice after (cascade adds)
+            localparam logic [6:0] TAP_OPMODE = (j == 0) ? 7'b0000101 : 7'b0010101;
+
+            // signed extend A and B to match the input width of DSP48E1
+            assign a_ext = {{(30-DATA_WIDTH){delay_line[2*j][DATA_WIDTH-1]}}, delay_line[2*j]};
+            assign b_ext = {{(18-COEFF_WIDTH){coeffs[j][COEFF_WIDTH-1]}}, coeffs[j]};
 
             if (USE_DSP == "yes" && j == 0) begin : g_dsp_first
                 // First slice in the cascade: PCIN is NOT used (OPMODE Z=0
@@ -98,6 +104,7 @@ module programmable_fir #(
                 ) u_dsp (
                     .clk          (clk),
                     .rst_n        (rst_n),
+                    .ce           (advance),
                     .a            (a_ext),
                     .b            (b_ext),
                     .c            (48'sd0),      // unused: Z never selects C here
@@ -107,7 +114,7 @@ module programmable_fir #(
                     // unused by this slice (A_INPUT/B_INPUT = DIRECT, and
                     // this is the first slice so there is no PCIN source).
                     .inmode       (5'b00000),    // direct mode, no fold TODO: add foldability
-                    .opmode       (tap_opmode),
+                    .opmode       (TAP_OPMODE),
                     .alumode      (4'b0000),     // Z + X + Y + CIN
                     .carryinsel   (3'b000),      // CARRYIN = fabric (tied 0)
                     .carryin      (1'b0),
@@ -117,7 +124,7 @@ module programmable_fir #(
                     .carryout     (), .patterndetect (), .patternbdetect (),
                     .overflow     (), .underflow ()
                 );
-            end else if (USE_DSP == "yes" && j == NUM_TAPS-1) begin : g_dsp_first
+            end else if (USE_DSP == "yes" && j == NUM_TAPS-1) begin : g_dsp_last
                 // Last slice in the cascade: PCOUT is NOT used (OPMODE Z=0
                 // selects the constant 0, not PCOUT).
                 gen_dsp #(
@@ -131,6 +138,7 @@ module programmable_fir #(
                 ) u_dsp (
                     .clk          (clk),
                     .rst_n        (rst_n),
+                    .ce           (advance),
                     .a            (a_ext),
                     .b            (b_ext),
                     .c            (48'sd0),      // unused: Z never selects C here
@@ -140,7 +148,7 @@ module programmable_fir #(
                     // A_INPUT/B_INPUT = DIRECT.
                     .pcin         (pcout_chain[j-1]),
                     .inmode       (5'b00000),    // direct mode, no fold TODO: add foldability
-                    .opmode       (tap_opmode),
+                    .opmode       (TAP_OPMODE),
                     .alumode      (4'b0000),     // Z + X + Y + CIN
                     .carryinsel   (3'b000),      // CARRYIN = fabric (tied 0)
                     .carryin      (1'b0),
@@ -162,6 +170,7 @@ module programmable_fir #(
                 ) u_dsp (
                     .clk          (clk),
                     .rst_n        (rst_n),
+                    .ce           (advance),
                     .a            (a_ext),
                     .b            (b_ext),
                     .c            (48'sd0),      // unused: Z never selects C here
@@ -171,7 +180,7 @@ module programmable_fir #(
                     // A_INPUT/B_INPUT = DIRECT.
                     .pcin         (pcout_chain[j-1]),
                     .inmode       (5'b00000),    // direct mode, no fold TODO: add foldability
-                    .opmode       (tap_opmode),
+                    .opmode       (TAP_OPMODE),
                     .alumode      (4'b0000),     // Z + X + Y + CIN
                     .carryinsel   (3'b000),      // CARRYIN = fabric (tied 0)
                     .carryin      (1'b0),
@@ -220,7 +229,8 @@ module programmable_fir #(
     end
 
     always_ff @(posedge clk) begin
-        if (advance) data_out <= {~saturated[DATA_WIDTH-1], saturated[DATA_WIDTH-2:0]};
+        if (!rst_n) data_out <= {1'b1, {(DATA_WIDTH-1){1'b0}}};
+        else if (advance) data_out <= {~saturated[DATA_WIDTH-1], saturated[DATA_WIDTH-2:0]};
     end
 
     
